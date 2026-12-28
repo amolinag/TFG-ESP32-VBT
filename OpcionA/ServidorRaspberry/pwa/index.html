@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#111827">
+  <link rel="manifest" href="/manifest.json">
+  <title>VBT Monitor · Opción A</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111827; color: #f3f4f6; margin: 0; padding: 1.2rem; }
+    .container { max-width: 640px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem; }
+    .badge { padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; background: #991b1b; }
+    .badge.ok { background: #065f46; color: #6ee7b7; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1.2rem; }
+    .card { background: #1f2937; padding: 1.1rem; border-radius: 12px; text-align: center; }
+    .label { font-size: 0.8rem; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; }
+    .valor { font-size: 2.5rem; font-weight: 700; margin: 0.3rem 0; color: #38bdf8; }
+    .unidad { font-size: 0.85rem; color: #9ca3af; }
+    .info-bar { background: #1f2937; padding: 0.75rem 1rem; border-radius: 10px; display: flex; justify-content: space-between; margin-bottom: 1.2rem; font-size: 0.9rem; }
+    .chart-box { background: #1f2937; padding: 1rem; border-radius: 12px; margin-bottom: 1.2rem; }
+    .chart-header { display: flex; justify-content: space-between; font-size: 0.82rem; color: #9ca3af; margin-bottom: 0.5rem; }
+    .legend span { margin-left: 0.8rem; font-weight: 600; }
+    svg { width: 100%; height: 150px; display: block; overflow: visible; }
+    table { width: 100%; border-collapse: collapse; background: #1f2937; border-radius: 10px; overflow: hidden; }
+    th, td { padding: 0.7rem; text-align: center; border-bottom: 1px solid #374151; font-size: 0.92rem; }
+    th { background: #374151; font-size: 0.82rem; color: #d1d5db; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h2 style="margin:0;">VBT Live</h2>
+      <span id="estado" class="badge">Desconectado</span>
+    </header>
+
+    <div class="info-bar">
+      <span>Serie: <strong id="serie">-</strong></span>
+      <span>Repetición: <strong id="rep">-</strong></span>
+      <span>Acel. |a|: <strong id="mag">0.00</strong> m/s²</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Velocidad Media</div>
+        <div id="v-media" class="valor">0.00</div>
+        <div class="unidad">m/s</div>
+      </div>
+      <div class="card">
+        <div class="label">Velocidad Pico</div>
+        <div id="v-pico" class="valor" style="color:#34d399;">0.00</div>
+        <div class="unidad">m/s</div>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <div class="chart-header">
+        <span>Evolución (últimas 15 reps)</span>
+        <div class="legend">
+          <span style="color:#38bdf8;">● V. Media</span>
+          <span style="color:#34d399;">● V. Pico</span>
+        </div>
+      </div>
+      <svg id="grafica" viewBox="0 0 560 150"></svg>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>Sesión</th><th>Serie</th><th>Rep</th><th>V. Media (m/s)</th><th>V. Pico (m/s)</th></tr>
+      </thead>
+      <tbody id="tabla-reps"></tbody>
+    </table>
+  </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    const estadoEl = document.getElementById("estado");
+    const tablaEl = document.getElementById("tabla-reps");
+    const svgEl = document.getElementById("grafica");
+    const wsUrl = `ws://${window.location.host}/ws`;
+    let puntosGrafica = [];
+
+    function dibujarGrafica() {
+      const datos = puntosGrafica.slice(-15);
+      const W = 560, H = 150, pad = 20;
+      if (datos.length === 0) {
+        svgEl.innerHTML = `<text x="${W/2}" y="${H/2}" fill="#6b7280" font-size="14" text-anchor="middle">Esperando repeticiones...</text>`;
+        return;
+      }
+
+      const maxV = Math.max(1.0, ...datos.map(d => Math.max(d.v_media, d.v_pico))) * 1.1;
+      const stepX = datos.length > 1 ? (W - pad * 2) / (datos.length - 1) : 0;
+      const coordX = (i) => datos.length > 1 ? pad + i * stepX : W / 2;
+      const coordY = (v) => H - pad - (v / maxV) * (H - pad * 2);
+
+      const ptsMedia = datos.map((d, i) => `${coordX(i)},${coordY(d.v_media)}`).join(" ");
+      const ptsPico = datos.map((d, i) => `${coordX(i)},${coordY(d.v_pico)}`).join(" ");
+
+      let html = `
+        <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#374151" stroke-width="1"/>
+        <line x1="${pad}" y1="${pad}" x2="${W - pad}" y2="${pad}" stroke="#374151" stroke-dasharray="4" stroke-width="1"/>
+        <text x="4" y="${pad + 4}" fill="#9ca3af" font-size="11">${maxV.toFixed(1)}</text>
+        <text x="4" y="${H - pad}" fill="#9ca3af" font-size="11">0.0</text>
+      `;
+
+      if (datos.length > 1) {
+        html += `<polyline fill="none" stroke="#34d399" stroke-width="2.5" points="${ptsPico}"/>`;
+        html += `<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${ptsMedia}"/>`;
+      }
+
+      datos.forEach((d, i) => {
+        const x = coordX(i);
+        html += `
+          <circle cx="${x}" cy="${coordY(d.v_pico)}" r="4" fill="#34d399"/>
+          <circle cx="${x}" cy="${coordY(d.v_media)}" r="4" fill="#38bdf8"/>
+          <text x="${x}" y="${H - 4}" fill="#9ca3af" font-size="11" text-anchor="middle">S${d.serie}·R${d.rep}</text>
+        `;
+      });
+
+      svgEl.innerHTML = html;
+    }
+
+    function agregarFila(sesion, serie, rep, vMedia, vPico, alFinal = false) {
+      const fila = `<tr>
+        <td>${sesion}</td>
+        <td>${serie}</td>
+        <td>${rep}</td>
+        <td><strong>${Number(vMedia).toFixed(2)}</strong></td>
+        <td>${Number(vPico).toFixed(2)}</td>
+      </tr>`;
+      tablaEl.insertAdjacentHTML(alFinal ? "beforeend" : "afterbegin", fila);
+    }
+
+    async function cargarHistorico() {
+      try {
+        const res = await fetch("/api/historico");
+        const datos = await res.json();
+        tablaEl.innerHTML = "";
+        datos.forEach(d => agregarFila(d.sesion, d.serie, d.rep, d.v_media, d.v_pico, true));
+        puntosGrafica = [...datos].reverse();
+        dibujarGrafica();
+
+        if (datos.length > 0) {
+          document.getElementById("serie").textContent = datos[0].serie;
+          document.getElementById("rep").textContent = datos[0].rep;
+          document.getElementById("v-media").textContent = Number(datos[0].v_media).toFixed(2);
+          document.getElementById("v-pico").textContent = Number(datos[0].v_pico).toFixed(2);
+        }
+      } catch (e) {
+        console.error("Error cargando histórico:", e);
+      }
+    }
+
+    function conectar() {
+      const ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        estadoEl.textContent = "Conectado";
+        estadoEl.classList.add("ok");
+      };
+
+      ws.onclose = () => {
+        estadoEl.textContent = "Reconectando...";
+        estadoEl.classList.remove("ok");
+        setTimeout(conectar, 2000);
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        if (msg.topic === "vbt/amg/raw") {
+          document.getElementById("mag").textContent = msg.data.mag.toFixed(2);
+        } 
+        else if (msg.topic === "vbt/amg/rep") {
+          const d = msg.data;
+          document.getElementById("serie").textContent = d.serie;
+          document.getElementById("rep").textContent = d.rep;
+          document.getElementById("v-media").textContent = d.v_media.toFixed(2);
+          document.getElementById("v-pico").textContent = d.v_pico.toFixed(2);
+          agregarFila("Actual", d.serie, d.rep, d.v_media, d.v_pico, false);
+          puntosGrafica.push(d);
+          dibujarGrafica();
+        }
+      };
+    }
+
+    cargarHistorico();
+    conectar();
+  </script>
+</body>
+</html>

@@ -5,7 +5,7 @@
 
 const char* SSID     = "XXX";
 const char* PASSWORD = "XXX";
-const char* MQTT_BROKER = "broker.hivemq.com";
+const char* MQTT_BROKER = "XXX_IP_RASPBERRY";// depende del DHCP
 const int   MQTT_PORT   = 1883;
 const char* TOPIC_RAW   = "vbt/amg/raw";
 const char* TOPIC_REP   = "vbt/amg/rep";
